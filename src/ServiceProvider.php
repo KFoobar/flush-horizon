@@ -8,22 +8,7 @@ use KFoobar\Horizon\Commands\ResetHorizonCommand;
 
 class ServiceProvider extends BaseServiceProvider
 {
-    /**
-     * Register services.
-     *
-     * @return void
-     */
-    public function register()
-    {
-        //
-    }
-
-    /**
-     * Bootstrap services.
-     *
-     * @return void
-     */
-    public function boot()
+    public function boot(): void
     {
         if ($this->app->runningInConsole()) {
             $this->commands([

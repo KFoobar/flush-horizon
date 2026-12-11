@@ -1,5 +1,4 @@
-name: Redis integration tests
-
+name: Package tests
 on: [push, pull_request]
 
 permissions:
@@ -7,19 +6,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { php: '7.4', testbench: 6, predis: '1.1' }
-          - { php: '8.1', testbench: 7, predis: '2.0' }
-          - { php: '8.2', testbench: 8, predis: '2.0' }
-          - { php: '8.2', testbench: 9, predis: '2.0' }
-          - { php: '8.3', testbench: 10, predis: '3.0' }
-          - { php: '8.3', testbench: 11, predis: '3.0' }
-          - { php: '8.5', testbench: 11, predis: '3.0' }
-
+          - { laravel: '^12.0', php: '8.3' }
+          - { laravel: '^13.0', php: '8.3' }
+          - { laravel: '^13.0', php: '8.5' }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,39 +21,10 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: redis, pcntl, posix
+          extensions: mbstring, pdo_sqlite, redis, pcntl, posix
           tools: composer:v2
           coverage: none
-      - run: sudo apt-get update && sudo apt-get install -y redis-server
       - run: composer validate
-      - run: composer config minimum-stability stable
-      - name: Allow archived fixture versions while retaining audit reports
-        if: matrix.testbench < 10
-        run: |
-          composer config --json policy.advisories.ignore '{
-            "laravel/framework": {
-              "constraint": "10.50.5 || 11.57.2 || 8.83.29 || 9.52.24",
-              "on-audit": false
-            },
-            "league/flysystem": {
-              "constraint": "1.1.10",
-              "on-audit": false
-            },
-            "nesbot/carbon": {
-              "constraint": "2.73.0",
-              "on-audit": false
-            },
-            "predis/predis": {
-              "constraint": "1.1.10 || 2.4.1",
-              "on-audit": false
-            },
-            "zbateson/mail-mime-parser": {
-              "constraint": "2.4.1",
-              "on-audit": false
-            }
-          }'
-      - run: >-
-          composer update --prefer-dist --no-interaction --no-progress
-          --with "orchestra/testbench:^${{ matrix.testbench }}.0"
-          --with "predis/predis:^${{ matrix.predis }}"
+      - run: sudo apt-get update && sudo apt-get install -y redis-server
+      - run: composer update --no-plugins --prefer-dist --no-interaction --no-progress --with "laravel/framework:${{ matrix.laravel }}"
       - run: composer test

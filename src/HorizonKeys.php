@@ -14,39 +14,39 @@ class HorizonKeys
 {
     private const BATCH_SIZE = 100;
 
-    private string $prefix;
+    private readonly string $prefix;
 
-    /** @var PhpRedis|Predis */
-    private $client;
+    private readonly PhpRedis|Predis $client;
 
     public function __construct(Factory $redis)
     {
         $this->prefix = $this->configuredPrefix();
-        $this->client = $redis->connection('horizon')->client();
+        $client = $redis->connection('horizon')->client();
 
-        if ($this->client instanceof PhpRedis) {
-            $activePrefix = $this->client->getOption(PhpRedis::OPT_PREFIX);
-        } elseif ($this->client instanceof Predis && $this->client->getConnection() instanceof NodeConnectionInterface) {
-            $activePrefix = (string) $this->client->getOptions()->prefix;
+        if ($client instanceof PhpRedis) {
+            $activePrefix = $client->getOption(PhpRedis::OPT_PREFIX);
+        } elseif ($client instanceof Predis && $client->getConnection() instanceof NodeConnectionInterface) {
+            $activePrefix = (string) $client->getOptions()->prefix;
         } else {
             throw new RuntimeException('Horizon cleanup requires a standalone PhpRedis or Predis connection.');
         }
 
+        $this->client = $client;
         if ($activePrefix !== $this->prefix) {
             throw new RuntimeException('The active Horizon Redis connection prefix does not match horizon.prefix.');
         }
     }
 
-    public function flush(): int
+    public function flush(bool $dryRun = false): int
     {
-        $deleted = $this->deleteMatching($this->prefix.'failed:');
+        $count = $this->scan($this->prefix.'failed:', $dryRun);
 
-        return $deleted + $this->delete([$this->prefix.'failed_jobs']);
+        return $count + $this->process([$this->prefix.'failed_jobs'], $dryRun);
     }
 
-    public function reset(): int
+    public function reset(bool $dryRun = false): int
     {
-        return $this->deleteMatching($this->prefix);
+        return $this->scan($this->prefix, $dryRun);
     }
 
     private function configuredPrefix(): string
@@ -114,11 +114,11 @@ class HorizonKeys
         return $prefix;
     }
 
-    private function deleteMatching(string $prefix): int
+    private function scan(string $prefix, bool $dryRun): int
     {
         $pattern = addcslashes($prefix, '\\*?[]').'*';
         $cursor = '0';
-        $deleted = 0;
+        $count = 0;
 
         do {
             $page = $this->command('SCAN', [$cursor, 'MATCH', $pattern, 'COUNT', self::BATCH_SIZE]);
@@ -136,26 +136,25 @@ class HorizonKeys
             }
 
             foreach (array_chunk($keys, self::BATCH_SIZE) as $batch) {
-                $deleted += $this->delete($batch);
+                $count += $this->process($batch, $dryRun);
             }
         } while ((string) $cursor !== '0');
 
-        return $deleted;
+        return $count;
     }
 
-    private function delete(array $keys): int
+    private function process(array $keys, bool $dryRun): int
     {
-        $count = $this->command('DEL', $keys);
+        $count = $this->command($dryRun ? 'EXISTS' : 'DEL', $keys);
 
         if (!is_int($count)) {
-            throw new RuntimeException('Redis did not confirm deletion of the current batch. Cleanup stopped.');
+            throw new RuntimeException('Redis did not confirm the current batch. Cleanup stopped.');
         }
 
         return $count;
     }
 
-    /** @return array|int */
-    private function command(string $name, array $arguments)
+    private function command(string $name, array $arguments): array|int
     {
         // SCAN returns physical keys. Both raw APIs pass them back to DEL without adding a second prefix.
         try {
