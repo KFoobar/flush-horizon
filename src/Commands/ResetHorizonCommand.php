@@ -3,37 +3,21 @@
 namespace KFoobar\Horizon\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Redis;
+use KFoobar\Horizon\HorizonKeys;
 
 class ResetHorizonCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
     protected $signature = 'horizon:reset';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Flush all Horizon-related data';
+    protected $description = 'Delete Redis keys in the Horizon namespace';
 
-    /**
-     * Execute the console command.
-     *
-     * @return int
-     */
+    /** @return int */
     public function handle()
     {
-        Redis::connection(name: 'horizon')
-            ->client()
-            ->flushAll();
+        $count = app(HorizonKeys::class)->reset();
 
-        $this->components->info('Redis keys flushed successfully.');
+        $this->info("Horizon keys deleted: {$count}");
 
-        return Command::SUCCESS;
+        return 0;
     }
 }
