@@ -2,22 +2,20 @@
 
 namespace KFoobar\Horizon\Commands;
 
-use Illuminate\Console\Command;
 use KFoobar\Horizon\HorizonKeys;
 
-class ResetHorizonCommand extends Command
+class ResetHorizonCommand extends CleanupCommand
 {
-    protected $signature = 'horizon:reset';
+    protected $signature = 'horizon:reset
+                            {--dry-run : Count matching keys without deleting them}
+                            {--force : Run without confirmation}';
 
     protected $description = 'Delete Redis keys in the Horizon namespace';
 
-    /** @return int */
-    public function handle()
+    protected string $scope = 'Horizon keys';
+
+    protected function clean(HorizonKeys $keys, bool $dryRun): int
     {
-        $count = app(HorizonKeys::class)->reset();
-
-        $this->info("Horizon keys deleted: {$count}");
-
-        return 0;
+        return $keys->reset($dryRun);
     }
 }

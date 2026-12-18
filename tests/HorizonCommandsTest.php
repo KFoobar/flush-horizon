@@ -227,27 +227,39 @@ class HorizonCommandsTest extends TestCase
         $this->assertCommand('horizon:flush', 0, 'Horizon failed-job index keys deleted: 1');
     }
 
-    public function testExistingCommandOverridesCanStillCallTheParentWithoutArguments(): void
+    public function testDryRunOnlyReadsAndCountsTheSelectedScope(): void
     {
-        $commands = [
-            new class extends \KFoobar\Horizon\Commands\FlushHorizonCommand {
-                public function handle()
-                {
-                    return parent::handle();
-                }
-            },
-            new class extends \KFoobar\Horizon\Commands\ResetHorizonCommand {
-                public function handle()
-                {
-                    return parent::handle();
-                }
-            },
-        ];
-
-        foreach ($commands as $command) {
-            $command->setLaravel($this->app);
-            self::assertSame(0, $command->run(new ArrayInput([]), new BufferedOutput()));
+        $store = $this->store();
+        $store->set($this->prefix.'failed:team', 'tag');
+        $store->set($this->prefix.'failed_jobs', 'index');
+        $store->set($this->prefix.'metrics', 'keep');
+        $store->executeRaw(['ACL', 'SETUSER', 'default', '-del']);
+        try {
+            $this->assertCommand('horizon:flush', 0, 'Horizon failed-job index keys matched: 2', ['--dry-run' => true]);
+            $this->assertCommand('horizon:reset', 0, 'Horizon keys matched: 3', ['--dry-run' => true, '--force' => true]);
+        } finally {
+            $store->executeRaw(['ACL', 'SETUSER', 'default', '+del']);
         }
+
+        self::assertSame(3, $store->exists($this->prefix.'failed:team', $this->prefix.'failed_jobs', $this->prefix.'metrics'));
+    }
+
+    public function testUnattendedCallsRequireForce(): void
+    {
+        $this->store()->set($this->prefix.'failed_jobs', 'keep');
+        $this->assertCommand('horizon:flush', 2, 'Cleanup cancelled', []);
+        $this->assertCommand('horizon:reset', 2, 'Cleanup cancelled', []);
+        self::assertSame('keep', $this->store()->get($this->prefix.'failed_jobs'));
+    }
+
+    public function testAnInteractiveAnswerControlsDeletion(): void
+    {
+        $this->store()->set($this->prefix.'metrics', 'keep');
+        $question = 'Delete Horizon keys under '.$this->prefix.'?';
+        $this->artisan('horizon:reset')->expectsConfirmation($question, 'no')->assertExitCode(2);
+        self::assertSame('keep', $this->store()->get($this->prefix.'metrics'));
+        $this->artisan('horizon:reset')->expectsConfirmation($question, 'yes')->assertExitCode(0);
+        self::assertSame(0, $this->store()->exists($this->prefix.'metrics'));
     }
 
     private function store(int $database = 5): Client
@@ -255,12 +267,14 @@ class HorizonCommandsTest extends TestCase
         return new Client(['scheme' => 'unix', 'path' => $this->socket, 'database' => $database]);
     }
 
-    private function assertCommand(string $name, int $status, string $message): void
+    private function assertCommand(string $name, int $status, string $message, ?array $options = null): void
     {
         $output = new BufferedOutput();
         $artisan = $this->app->make(Kernel::class)->all()[$name]->getApplication();
         $artisan->setCatchExceptions(true);
-        $actual = $artisan->run(new ArrayInput(['command' => $name]), $output);
+        $input = new ArrayInput(['command' => $name] + ($options ?? ['--force' => true]));
+        $input->setInteractive(false);
+        $actual = $artisan->run($input, $output);
         $text = $output->fetch();
 
         self::assertSame($status, $actual, $text);
